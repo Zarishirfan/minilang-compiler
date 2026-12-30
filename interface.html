@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiniLang Compiler</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --ink: #16243d; --soft: #52617a; --desk: #d5dfdc; --rule: #aebdb9;
+  --paper: #fff; --bar: #e4f2e6; --action: #2343b8; --error: #b3202c; --errbg: #fde7e7;
+  --mono: Consolas, "Cascadia Mono", Menlo, "DejaVu Sans Mono", monospace;
+  --ui: "Trebuchet MS", "Gill Sans", "Lucida Grande", sans-serif;
+  --lh: 22px;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--desk);
+  color: var(--ink); font: 15px/1.4 var(--ui); }
+button, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--action); outline-offset: 1px; }
+
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 18px; }
+h1 { font-size: 23px; margin: 0 auto 0 0; }
+header button, header select { height: 36px; padding: 0 13px; background: var(--paper);
+  border: 1px solid var(--rule); border-radius: 3px; cursor: pointer; }
+header button:hover { border-color: var(--ink); }
+header label { display: flex; align-items: center; gap: 7px; }
+header input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--action); }
+header #run { background: var(--action); border-color: var(--action); color: #fff;
+  font-weight: bold; padding: 0 24px; }
+#run:disabled { opacity: .65; cursor: wait; }
+
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  grid-template-rows: minmax(0, 1.7fr) minmax(0, 1fr); gap: 12px; padding: 0 18px 18px; }
+section { display: flex; flex-direction: column; min-height: 0; background: var(--paper);
+  border: 1px solid var(--rule); }
+.bar { display: flex; justify-content: space-between; gap: 12px; padding: 8px 14px;
+  border-bottom: 1px solid var(--rule); }
+.bar h2 { font-size: 15px; margin: 0; }
+.bar span { color: var(--soft); }
+
+#editor { flex: 1; min-height: 0; display: flex; }
+#gutter, #paint, #source, .listing, #output, #input { font: 14px/var(--lh) var(--mono); tab-size: 4; }
+#gutter { margin: 0; padding: 10px 10px 40px; min-width: 50px; text-align: right; color: var(--soft);
+  overflow: hidden; border-right: 1px solid var(--rule); }
+#gutter b { display: inline-block; min-width: 26px; padding: 0 3px; background: var(--error); color: #fff; }
+#stack { position: relative; flex: 1; min-width: 0; }
+#paint, #source { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
+  padding: 10px 12px 40px; border: 0; white-space: pre; letter-spacing: 0; }
+#paint { overflow: hidden; pointer-events: none; }
+#source { overflow: auto; resize: none; background: transparent; color: transparent;
+  caret-color: var(--ink); }
+#source::selection { background: #2343b840; }
+#source:focus-visible { outline-offset: -3px; }
+.k { color: var(--action); font-weight: bold; } .s { color: #8a4b00; }
+.n { color: #8b1a6b; } .c { color: #47705a; }
+
+/* The phases run left to right, so the tabs double as the compiler pipeline. */
+#phases { display: flex; overflow-x: auto; border-bottom: 1px solid var(--rule); flex: none; }
+#phases button { flex: 1 0 auto; padding: 9px 11px; border: 0; border-right: 1px solid var(--rule);
+  background: #eef3f1; cursor: pointer; white-space: nowrap; }
+#phases button:last-child { border-right: 0; }
+#phases button:not([aria-selected=true], .bad):hover { background: #fff; }
+#phases button:focus-visible { outline-offset: -3px; }
+#phases [aria-selected=true] { background: var(--ink); color: #fff; }
+#phases .off { color: var(--soft); text-decoration: line-through; }
+#phases .bad { background: var(--error); color: #fff; }
+#phases .bad[aria-selected=true] { box-shadow: inset 0 -5px var(--ink); }
+#about { margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--rule); color: var(--soft); }
+
+/* Green-bar paper: the striped sheets compiler listings were printed on. */
+.listing { flex: 1; min-height: 0; margin: 0; padding: 0 14px; overflow: auto; white-space: pre;
+  background: repeating-linear-gradient(var(--paper) 0 calc(3 * var(--lh)),
+    var(--bar) calc(3 * var(--lh)) calc(6 * var(--lh))) local; }
+.listing:empty::after { content: attr(data-empty); font-family: var(--ui); color: var(--soft);
+  white-space: normal; }
+
+#input { flex: 1; min-height: 0; border: 0; resize: none; padding: 8px 14px; background: transparent; }
+#input:focus-visible { outline-offset: -3px; }
+#input::placeholder { color: var(--soft); opacity: 1; }
+#output { flex: 1; min-height: 0; overflow: auto; padding: 8px 14px; }
+#output pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+#output p { margin: 0; font-family: var(--ui); color: var(--soft); }
+.issue { display: block; width: 100%; margin: 0 0 8px; padding: 7px 10px; text-align: left;
+  font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; border: 0;
+  border-left: 4px solid var(--error); background: var(--errbg); }
+button.issue { cursor: pointer; } button.issue:hover { background: #fbd5d6; }
+.issue.warn { border-color: #a86b00; background: #fff3d6; }
+button.issue.warn:hover { background: #ffe9b5; }
+
+@media (max-width: 860px) {
+  body { display: block; }
+  main { display: flex; flex-direction: column; }
+  section { height: 300px; } .tall { height: 440px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>MiniLang Compiler</h1>
+  <select id="examples" aria-label="Load an example"><option value="">Load an example</option></select>
+  <button id="open">Open file</button>
+  <button id="save">Save file</button>
+  <label><input type="checkbox" id="optimize" checked> Optimize</label>
+  <button id="run" title="Ctrl + Enter">Run</button>
+  <input type="file" id="file" accept=".mini,.txt" hidden>
+</header>
+
+<main>
+  <section class="tall">
+    <div class="bar"><h2>Source code</h2><span id="cursor">Line 1, column 1</span></div>
+    <div id="editor">
+      <pre id="gutter" aria-hidden="true"></pre>
+      <div id="stack">
+        <pre id="paint" aria-hidden="true"></pre>
+        <textarea id="source" aria-label="Source code. Press Escape, then Tab, to leave the editor."
+          wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+      </div>
+    </div>
+  </section>
+
+  <section class="tall">
+    <div id="phases" role="tablist" aria-label="Compiler phases"></div>
+    <p id="about"></p>
+    <pre class="listing" id="listing" role="tabpanel" tabindex="0" aria-label="Phase output"></pre>
+  </section>
+
+  <section>
+    <div class="bar"><h2><label for="input">Input</label></h2><span>One value per line</span></div>
+    <textarea id="input" spellcheck="false" placeholder="Values for read(), if your program uses it"></textarea>
+  </section>
+
+  <section>
+    <div class="bar"><h2>Output</h2><span id="status" role="status"></span></div>
+    <div id="output" tabindex="0" aria-label="Program output"><p>Press Run to compile and run the program.</p></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const PHASES = [
+  ["tokens", "1 Tokens", "The lexer splits the source into tokens. Each row shows line:column, kind and value."],
+  ["ast", "2 Syntax tree", "The parser checks the grammar and builds a tree."],
+  ["symbols", "3 Symbols", "Semantic analysis checks scopes and types, and records every name."],
+  ["tac", "4 TAC", "Three-address code: each instruction does one simple operation."],
+  ["opt", "5 Optimized", "The optimizer folds constants and removes code that has no effect."],
+  ["asm", "6 Assembly", "Instructions for the stack machine that runs the program."],
+];
+const FAILED_AT = { Lexical: "tokens", Syntax: "ast", Semantic: "symbols" };
+const source = $("source");
+let result = null, active = "tokens", badLines = new Set(), busy = false;
+
+const store = {   // remembers the program between visits when the browser allows it
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+
+/* backend:start  (build_web.py replaces this part for the online version) */
+const backend = {
+  examples: async () => (await fetch("/examples")).json(),
+  async run(request) {
+    let res;
+    try {
+      res = await fetch("/run", { method: "POST", body: JSON.stringify(request),
+        headers: { "Content-Type": "application/json" } });
+    } catch { throw new Error("Cannot reach the compiler. Start it again with: python app.py"); }
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    return data;
+  },
+};
+/* backend:end */
+
+/* ---- editor ---- */
+const escapeHtml = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+const SYNTAX = /(\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|("(?:\\.|[^"\\\n])*"?)|\b(\d+(?:\.\d+)?)\b|\b(int|float|bool|string|void|if|else|while|for|break|continue|return|print|read|true|false)\b/g;
+
+function paint() {
+  const text = source.value;
+  let html = "", last = 0;
+  for (const m of text.matchAll(SYNTAX)) {
+    const cls = m[1] ? "c" : m[2] ? "s" : m[3] ? "n" : "k";
+    html += escapeHtml(text.slice(last, m.index)) + `<span class="${cls}">${escapeHtml(m[0])}</span>`;
+    last = m.index + m[0].length;
+  }
+  $("paint").innerHTML = html + escapeHtml(text.slice(last)) + "\n";
+  $("gutter").innerHTML = text.split("\n")
+    .map((_, i) => badLines.has(i + 1) ? `<b>${i + 1}</b>` : i + 1).join("\n");
+  syncScroll();
+}
+function syncScroll() {
+  $("paint").scrollTop = $("gutter").scrollTop = source.scrollTop;
+  $("paint").scrollLeft = source.scrollLeft;
+}
+function showCursor() {
+  const before = source.value.slice(0, source.selectionStart).split("\n");
+  $("cursor").textContent = `Line ${before.length}, column ${before.at(-1).length + 1}`;
+}
+function goTo(line, col) {
+  const lines = source.value.split("\n");
+  const at = lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + col - 1;
+  source.focus();
+  source.setSelectionRange(at, at);
+  source.scrollTop = Math.max(0, (line - 5) * 22);
+  showCursor();
+}
+function edited() {
+  badLines.clear();
+  if (result) $("status").textContent = "Source changed since last run";
+  store.set("minilang-source", source.value);
+  paint(); showCursor();
+}
+function load(text) {
+  source.value = text.replace(/\r\n?/g, "\n");
+  source.setSelectionRange(0, 0);
+  result = null;
+  edited();
+  source.scrollTop = source.scrollLeft = 0;
+  $("status").textContent = "";
+  $("output").innerHTML = "<p>Press Run to compile and run the program.</p>";
+  showPhase(active);
+}
+
+let leaving = false;   // Escape lets the next Tab move focus instead of indenting
+source.addEventListener("keydown", e => {
+  if (e.key === "Escape") { leaving = true; return; }
+  if (e.key === "Tab" && !e.shiftKey && !leaving) {
+    e.preventDefault();
+    if (!document.execCommand("insertText", false, "    "))
+      source.setRangeText("    ", source.selectionStart, source.selectionEnd, "end");
+    edited();
+  }
+  leaving = false;
+});
+source.addEventListener("input", edited);
+source.addEventListener("scroll", syncScroll);
+for (const ev of ["keyup", "click"]) source.addEventListener(ev, showCursor);
+
+/* ---- phases ---- */
+for (const [id, label] of PHASES) {
+  const b = document.createElement("button");
+  b.id = "tab-" + id; b.textContent = label;
+  b.setAttribute("role", "tab");
+  b.setAttribute("aria-controls", "listing");
+  b.onclick = () => showPhase(id);
+  $("phases").append(b);
+}
+$("phases").addEventListener("keydown", e => {
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  if (!step) return;
+  const i = PHASES.findIndex(p => p[0] === active);
+  const next = PHASES[(i + step + PHASES.length) % PHASES.length][0];
+  showPhase(next); $("tab-" + next).focus();
+});
+
+const countInstructions = text => text.split("\n").filter(l => l.startsWith("      ")).length;
+
+function showPhase(id) {
+  active = id;
+  const failed = result?.errors.length ? FAILED_AT[result.errors[0].split(" ")[0]] : null;
+  for (const [p] of PHASES) {
+    const b = $("tab-" + p), on = p === id;
+    b.setAttribute("aria-selected", on);
+    b.tabIndex = on ? 0 : -1;
+    b.className = p === failed ? "bad" : result && !(p in result.phases) ? "off" : "";
+  }
+  const { phases = {} } = result ?? {};
+  let about = PHASES.find(p => p[0] === id)[2];
+  if (id === "opt" && phases.opt)
+    about += ` ${countInstructions(phases.tac)} instructions became ${countInstructions(phases.opt)}.`;
+  $("about").textContent = about;
+  const listing = $("listing");
+  listing.textContent = phases[id] ?? "";
+  listing.scrollTop = 0;
+  listing.dataset.empty =
+    !result ? "Run the program to see this phase." :
+    id === failed ? "This phase found errors. They are listed under Output." :
+    failed ? "Not reached, because an earlier phase found errors." :
+    id === "opt" ? "Tick Optimize and run again to see this phase." : "Nothing to show.";
+}
+
+/* ---- run ---- */
+function issue(text, warn) {
+  const at = text.match(/at line (\d+), column (\d+)/);
+  const el = document.createElement(at ? "button" : "div");
+  el.className = "issue" + (warn ? " warn" : "");
+  el.textContent = text;
+  if (at) el.onclick = () => goTo(+at[1], +at[2]);
+  return el;
+}
+
+async function run() {
+  if (busy) return;
+  busy = true;
+  $("run").disabled = true;
+  $("status").textContent = "Running";
+  const sent = source.value;
+  try {
+    result = await backend.run(
+      { source: sent, input: $("input").value, optimize: $("optimize").checked });
+    showResult(sent === source.value);
+  } catch (e) {
+    $("output").replaceChildren(issue(e.message));
+    $("status").textContent = "Not run";
+  }
+  busy = false;
+  $("run").disabled = false;
+}
+
+function showResult(current) {
+  const { errors, warnings, output, runtimeError } = result, box = $("output");
+  box.replaceChildren(...errors.map(e => issue(e)), ...warnings.map(w => issue(w, true)));
+  if (output) {
+    const pre = document.createElement("pre");
+    pre.textContent = output;
+    box.append(pre);
+  }
+  if (runtimeError) {
+    const hint = runtimeError.startsWith("no more input")
+      ? "\nType the missing values in the Input box, one per line, and run again." : "";
+    box.append(issue("Runtime error: " + runtimeError + hint));
+  }
+  if (!box.childNodes.length) box.innerHTML = "<p>The program ran and printed nothing.</p>";
+  box.scrollTop = 0;
+  $("status").textContent = errors.length ? `${errors.length} error${errors.length > 1 ? "s" : ""}`
+    : runtimeError ? "Stopped" : "Finished";
+  badLines = new Set(current ? errors.map(e => +e.match(/at line (\d+)/)?.[1]) : []);
+  paint();
+  showPhase(active);
+}
+
+$("run").onclick = run;
+document.addEventListener("keydown", e => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); }
+});
+
+/* ---- files and examples ---- */
+const mayReplace = () => !source.value.trim() || Object.values(examples).includes(source.value)
+  || confirm("Replace the code in the editor?");
+let examples = {};
+$("open").onclick = () => $("file").click();
+$("file").onchange = async e => {
+  const file = e.target.files[0];
+  if (file && mayReplace()) load(await file.text());
+  e.target.value = "";
+};
+$("save").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([source.value], { type: "text/plain" }));
+  a.download = "program.mini";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$("examples").onchange = e => {
+  const name = e.target.value;
+  if (name && mayReplace()) {
+    load(examples[name]);
+    if (name === "input" && !$("input").value) $("input").value = "77";
+  }
+  e.target.value = "";
+};
+
+(async () => {
+  try {
+    const raw = await backend.examples();
+    for (const [name, text] of Object.entries(raw)) {
+      examples[name] = text.replace(/\r\n?/g, "\n");
+      const label = name.replace(/_/g, " ");
+      $("examples").add(new Option(label[0].toUpperCase() + label.slice(1), name));
+    }
+  } catch {}
+  load(store.get("minilang-source") || examples.demo || "");
+})();
+</script>
+</body>
+</html>

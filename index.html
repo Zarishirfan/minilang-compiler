@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiniLang Compiler</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --ink: #16243d; --soft: #52617a; --desk: #d5dfdc; --rule: #aebdb9;
+  --paper: #fff; --bar: #e4f2e6; --action: #2343b8; --error: #b3202c; --errbg: #fde7e7;
+  --mono: Consolas, "Cascadia Mono", Menlo, "DejaVu Sans Mono", monospace;
+  --ui: "Trebuchet MS", "Gill Sans", "Lucida Grande", sans-serif;
+  --lh: 22px;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--desk);
+  color: var(--ink); font: 15px/1.4 var(--ui); }
+button, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--action); outline-offset: 1px; }
+
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 18px; }
+h1 { font-size: 23px; margin: 0 auto 0 0; }
+header button, header select { height: 36px; padding: 0 13px; background: var(--paper);
+  border: 1px solid var(--rule); border-radius: 3px; cursor: pointer; }
+header button:hover { border-color: var(--ink); }
+header label { display: flex; align-items: center; gap: 7px; }
+header input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--action); }
+header #run { background: var(--action); border-color: var(--action); color: #fff;
+  font-weight: bold; padding: 0 24px; }
+#run:disabled { opacity: .65; cursor: wait; }
+
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  grid-template-rows: minmax(0, 1.7fr) minmax(0, 1fr); gap: 12px; padding: 0 18px 18px; }
+section { display: flex; flex-direction: column; min-height: 0; background: var(--paper);
+  border: 1px solid var(--rule); }
+.bar { display: flex; justify-content: space-between; gap: 12px; padding: 8px 14px;
+  border-bottom: 1px solid var(--rule); }
+.bar h2 { font-size: 15px; margin: 0; }
+.bar span { color: var(--soft); }
+
+#editor { flex: 1; min-height: 0; display: flex; }
+#gutter, #paint, #source, .listing, #output, #input { font: 14px/var(--lh) var(--mono); tab-size: 4; }
+#gutter { margin: 0; padding: 10px 10px 40px; min-width: 50px; text-align: right; color: var(--soft);
+  overflow: hidden; border-right: 1px solid var(--rule); }
+#gutter b { display: inline-block; min-width: 26px; padding: 0 3px; background: var(--error); color: #fff; }
+#stack { position: relative; flex: 1; min-width: 0; }
+#paint, #source { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
+  padding: 10px 12px 40px; border: 0; white-space: pre; letter-spacing: 0; }
+#paint { overflow: hidden; pointer-events: none; }
+#source { overflow: auto; resize: none; background: transparent; color: transparent;
+  caret-color: var(--ink); }
+#source::selection { background: #2343b840; }
+#source:focus-visible { outline-offset: -3px; }
+.k { color: var(--action); font-weight: bold; } .s { color: #8a4b00; }
+.n { color: #8b1a6b; } .c { color: #47705a; }
+
+/* The phases run left to right, so the tabs double as the compiler pipeline. */
+#phases { display: flex; overflow-x: auto; border-bottom: 1px solid var(--rule); flex: none; }
+#phases button { flex: 1 0 auto; padding: 9px 11px; border: 0; border-right: 1px solid var(--rule);
+  background: #eef3f1; cursor: pointer; white-space: nowrap; }
+#phases button:last-child { border-right: 0; }
+#phases button:not([aria-selected=true], .bad):hover { background: #fff; }
+#phases button:focus-visible { outline-offset: -3px; }
+#phases [aria-selected=true] { background: var(--ink); color: #fff; }
+#phases .off { color: var(--soft); text-decoration: line-through; }
+#phases .bad { background: var(--error); color: #fff; }
+#phases .bad[aria-selected=true] { box-shadow: inset 0 -5px var(--ink); }
+#about { margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--rule); color: var(--soft); }
+
+/* Green-bar paper: the striped sheets compiler listings were printed on. */
+.listing { flex: 1; min-height: 0; margin: 0; padding: 0 14px; overflow: auto; white-space: pre;
+  background: repeating-linear-gradient(var(--paper) 0 calc(3 * var(--lh)),
+    var(--bar) calc(3 * var(--lh)) calc(6 * var(--lh))) local; }
+.listing:empty::after { content: attr(data-empty); font-family: var(--ui); color: var(--soft);
+  white-space: normal; }
+
+#input { flex: 1; min-height: 0; border: 0; resize: none; padding: 8px 14px; background: transparent; }
+#input:focus-visible { outline-offset: -3px; }
+#input::placeholder { color: var(--soft); opacity: 1; }
+#output { flex: 1; min-height: 0; overflow: auto; padding: 8px 14px; }
+#output pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+#output p { margin: 0; font-family: var(--ui); color: var(--soft); }
+.issue { display: block; width: 100%; margin: 0 0 8px; padding: 7px 10px; text-align: left;
+  font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; border: 0;
+  border-left: 4px solid var(--error); background: var(--errbg); }
+button.issue { cursor: pointer; } button.issue:hover { background: #fbd5d6; }
+.issue.warn { border-color: #a86b00; background: #fff3d6; }
+button.issue.warn:hover { background: #ffe9b5; }
+
+@media (max-width: 860px) {
+  body { display: block; }
+  main { display: flex; flex-direction: column; }
+  section { height: 300px; } .tall { height: 440px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>MiniLang Compiler</h1>
+  <select id="examples" aria-label="Load an example"><option value="">Load an example</option></select>
+  <button id="open">Open file</button>
+  <button id="save">Save file</button>
+  <label><input type="checkbox" id="optimize" checked> Optimize</label>
+  <button id="run" title="Ctrl + Enter">Run</button>
+  <input type="file" id="file" accept=".mini,.txt" hidden>
+</header>
+
+<main>
+  <section class="tall">
+    <div class="bar"><h2>Source code</h2><span id="cursor">Line 1, column 1</span></div>
+    <div id="editor">
+      <pre id="gutter" aria-hidden="true"></pre>
+      <div id="stack">
+        <pre id="paint" aria-hidden="true"></pre>
+        <textarea id="source" aria-label="Source code. Press Escape, then Tab, to leave the editor."
+          wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+      </div>
+    </div>
+  </section>
+
+  <section class="tall">
+    <div id="phases" role="tablist" aria-label="Compiler phases"></div>
+    <p id="about"></p>
+    <pre class="listing" id="listing" role="tabpanel" tabindex="0" aria-label="Phase output"></pre>
+  </section>
+
+  <section>
+    <div class="bar"><h2><label for="input">Input</label></h2><span>One value per line</span></div>
+    <textarea id="input" spellcheck="false" placeholder="Values for read(), if your program uses it"></textarea>
+  </section>
+
+  <section>
+    <div class="bar"><h2>Output</h2><span id="status" role="status"></span></div>
+    <div id="output" tabindex="0" aria-label="Program output"><p>Press Run to compile and run the program.</p></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const PHASES = [
+  ["tokens", "1 Tokens", "The lexer splits the source into tokens. Each row shows line:column, kind and value."],
+  ["ast", "2 Syntax tree", "The parser checks the grammar and builds a tree."],
+  ["symbols", "3 Symbols", "Semantic analysis checks scopes and types, and records every name."],
+  ["tac", "4 TAC", "Three-address code: each instruction does one simple operation."],
+  ["opt", "5 Optimized", "The optimizer folds constants and removes code that has no effect."],
+  ["asm", "6 Assembly", "Instructions for the stack machine that runs the program."],
+];
+const FAILED_AT = { Lexical: "tokens", Syntax: "ast", Semantic: "symbols" };
+const source = $("source");
+let result = null, active = "tokens", badLines = new Set(), busy = false;
+
+const store = {   // remembers the program between visits when the browser allows it
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+
+const EXAMPLES = {"demo": "// MiniLang demo: functions, recursion, loops and types\n\nint factorial(int n) {\n    if (n <= 1) return 1;\n    return n * factorial(n - 1);\n}\n\nbool isPrime(int n) {\n    if (n < 2) return false;\n    for (int i = 2; i * i <= n; i++) {\n        if (n % i == 0) return false;\n    }\n    return true;\n}\n\nvoid line(string title) {\n    print(\"--- \" + title + \" ---\");\n}\n\nline(\"Factorial\");\nfor (int i = 1; i <= 5; i++) {\n    print(i, \"! = \", factorial(i));\n}\n\nline(\"Primes below 30\");\nint count = 0;\nint n = 0;\nwhile (true) {\n    n++;\n    if (n >= 30) break;\n    if (!isPrime(n)) continue;\n    print(n);\n    count += 1;\n}\nprint(\"Total: \", count);\n\nline(\"Average\");\nfloat sum = 10 + 20 + 25;     // int is converted to float\nprint(\"Average = \", sum / 3);\n", "input": "// Reads marks from the keyboard and prints a grade.\nint marks;\nprint(\"Enter marks (0-100): \");\nread(marks);\n\nif (marks < 0 || marks > 100) print(\"Invalid marks\");\nelse if (marks >= 85) print(\"Grade A\");\nelse if (marks >= 70) print(\"Grade B\");\nelse if (marks >= 50) print(\"Grade C\");\nelse print(\"Fail\");\n", "optimize": "// Run with --tac --opt to compare the code before and after optimization.\nint x = 2 + 3 * 4;      // constant folding\nint y = x * 1 + 0;      // algebraic simplification\nif (false) {            // dead code elimination\n    print(\"never printed\");\n}\nprint(x + y);           // constant propagation\n", "semantic_errors": "// Every statement here has a semantic error; all are reported together.\nint x = \"hello\";\nint x = 5;\ny = 10;\nif (x) print(\"x\");\nprint(add(1, 2));\nbreak;\nprint(true + 1);\nint f(int a) { if (a > 0) return a; }\n", "syntax_errors": "// The parser recovers after each error and keeps going.\nint a = 5\nint b = ;\nif (a > 3 { print(a); }\nprint(a + b);\n"};
+const WORKER = "\nimport { loadPyodide } from \"https://cdn.jsdelivr.net/npm/pyodide@314.0.8/pyodide.mjs\";\nconst py = await loadPyodide({ indexURL: \"https://cdn.jsdelivr.net/npm/pyodide@314.0.8/\" });\npy.FS.writeFile(\"minilang.py\", \"#!/usr/bin/env python3\\n\\\"\\\"\\\"MiniLang compiler.\\n\\nPhases:  source -> lexer -> parser (AST) -> semantic analyser\\n         -> three-address code -> optimizer -> stack-machine assembly -> VM\\n\\nUsage:   python minilang.py program.mini            compile and run\\n         python minilang.py program.mini --all      show the output of every phase\\n         python minilang.py --help                  list the other options\\n\\\"\\\"\\\"\\nimport argparse\\nimport operator\\nimport re\\nimport sys\\nfrom dataclasses import dataclass, field, fields\\n\\n# ====================================================================\\n# Errors\\n# ====================================================================\\n\\n\\nclass Diagnostics:\\n    \\\"\\\"\\\"Collects errors and warnings so one run can report many of them.\\\"\\\"\\\"\\n\\n    def __init__(self, source):\\n        self.lines = source.splitlines()\\n        self.errors = []\\n        self.warnings = []\\n\\n    def _format(self, kind, message, line, col):\\n        text = f\\\"{kind} at line {line}, column {col}: {message}\\\"\\n        if 1 <= line <= len(self.lines):\\n            code = self.lines[line - 1].replace(\\\"\\\\t\\\", \\\" \\\")\\n            text += f\\\"\\\\n    {code}\\\\n    {' ' * (col - 1)}^\\\"\\n        return text\\n\\n    def error(self, phase, message, pos):\\n        self.errors.append(self._format(f\\\"{phase} error\\\", message, *pos))\\n\\n    def warn(self, message, pos):\\n        self.warnings.append(self._format(\\\"Warning\\\", message, *pos))\\n\\n\\nclass CompileError(Exception):\\n    \\\"\\\"\\\"Raised after a phase that reported errors.\\\"\\\"\\\"\\n\\n\\nclass MiniRuntimeError(Exception):\\n    \\\"\\\"\\\"Raised by the VM, e.g. on division by zero.\\\"\\\"\\\"\\n\\n\\n# ====================================================================\\n# Phase 1: Lexical analysis\\n# ====================================================================\\n\\nKEYWORDS = {\\n    \\\"int\\\", \\\"float\\\", \\\"bool\\\", \\\"string\\\", \\\"void\\\", \\\"if\\\", \\\"else\\\", \\\"while\\\", \\\"for\\\",\\n    \\\"break\\\", \\\"continue\\\", \\\"return\\\", \\\"print\\\", \\\"read\\\", \\\"true\\\", \\\"false\\\",\\n}\\nTYPES = {\\\"int\\\", \\\"float\\\", \\\"bool\\\", \\\"string\\\"}\\nINT_MAX = 2 ** 63 - 1\\n\\nTOKEN_REGEX = re.compile(\\n    r\\\"\\\"\\\"\\n    (?P<SPACE>[ \\\\t\\\\r\\\\f]+)\\n  | (?P<NEWLINE>\\\\n)\\n  | (?P<COMMENT>//[^\\\\n]*|/\\\\*.*?\\\\*/)\\n  | (?P<BADCOMMENT>/\\\\*.*)\\n  | (?P<BADNUMBER>\\\\d+(?:\\\\.\\\\d+)?[A-Za-z_]\\\\w*)\\n  | (?P<FLOAT>\\\\d+\\\\.\\\\d+)\\n  | (?P<INT>\\\\d+)\\n  | (?P<ID>[A-Za-z_]\\\\w*)\\n  | (?P<STRING>\\\"(?:\\\\\\\\.|[^\\\"\\\\\\\\\\\\n])*\\\")\\n  | (?P<BADSTRING>\\\"[^\\\\n]*)\\n  | (?P<OP>\\\\+\\\\+|--|\\\\+=|-=|\\\\*=|/=|%=|==|!=|<=|>=|&&|\\\\|\\\\||[-+*/%<>=!(){},;])\\n  | (?P<BAD>.)\\n    \\\"\\\"\\\",\\n    re.VERBOSE | re.DOTALL | re.ASCII,\\n)\\nESCAPES = {\\\"n\\\": \\\"\\\\n\\\", \\\"t\\\": \\\"\\\\t\\\", '\\\"': '\\\"', \\\"\\\\\\\\\\\": \\\"\\\\\\\\\\\"}\\n\\n\\n@dataclass\\nclass Token:\\n    kind: str      # INT, FLOAT, STRING, ID, KEYWORD, OP or EOF\\n    value: object\\n    pos: tuple     # (line, column)\\n\\n\\ndef tokenize(source, diag):\\n    tokens = []\\n    line, line_start = 1, 0\\n    for m in TOKEN_REGEX.finditer(source):\\n        kind, text = m.lastgroup, m.group()\\n        pos = (line, m.start() - line_start + 1)\\n\\n        if kind == \\\"INT\\\":\\n            if int(text[:25]) > INT_MAX:\\n                diag.error(\\\"Lexical\\\", \\\"integer literal is too large\\\", pos)\\n                text = \\\"0\\\"\\n            tokens.append(Token(\\\"INT\\\", int(text), pos))\\n        elif kind == \\\"FLOAT\\\":\\n            tokens.append(Token(\\\"FLOAT\\\", float(text), pos))\\n        elif kind == \\\"ID\\\":\\n            tokens.append(Token(\\\"KEYWORD\\\" if text in KEYWORDS else \\\"ID\\\", text, pos))\\n        elif kind == \\\"OP\\\":\\n            tokens.append(Token(\\\"OP\\\", text, pos))\\n        elif kind == \\\"STRING\\\":\\n            for esc in re.findall(r\\\"\\\\\\\\(.)\\\", text[1:-1]):\\n                if esc not in ESCAPES:\\n                    diag.error(\\\"Lexical\\\", f\\\"unknown escape sequence '\\\\\\\\{esc}'\\\", pos)\\n            value = re.sub(r\\\"\\\\\\\\(.)\\\", lambda e: ESCAPES.get(e[1], e[1]), text[1:-1])\\n            tokens.append(Token(\\\"STRING\\\", value, pos))\\n        elif kind == \\\"BADSTRING\\\":\\n            diag.error(\\\"Lexical\\\", \\\"string is not closed\\\", pos)\\n            tokens.append(Token(\\\"STRING\\\", \\\"\\\", pos))\\n        elif kind == \\\"BADCOMMENT\\\":\\n            diag.error(\\\"Lexical\\\", \\\"comment is not closed\\\", pos)\\n        elif kind == \\\"BADNUMBER\\\":\\n            diag.error(\\\"Lexical\\\", f\\\"invalid number or identifier '{text}'\\\", pos)\\n            tokens.append(Token(\\\"INT\\\", 0, pos))\\n        elif kind == \\\"BAD\\\":\\n            diag.error(\\\"Lexical\\\", f\\\"unexpected character '{text}'\\\", pos)\\n\\n        if \\\"\\\\n\\\" in text:  # newline token or multi-line comment\\n            line += text.count(\\\"\\\\n\\\")\\n            line_start = m.start() + text.rindex(\\\"\\\\n\\\") + 1\\n    tokens.append(Token(\\\"EOF\\\", \\\"end of file\\\", (line, len(source) - line_start + 1)))\\n    return tokens\\n\\n\\n# ====================================================================\\n# AST nodes\\n# ====================================================================\\n\\n\\n@dataclass\\nclass Node:\\n    pos: tuple = field(repr=False)\\n\\n\\n@dataclass\\nclass Program(Node):\\n    body: list\\n\\n@dataclass\\nclass Function(Node):\\n    type: str\\n    name: str\\n    params: list\\n    body: \\\"Block\\\"\\n\\n@dataclass\\nclass Param(Node):\\n    type: str\\n    name: str\\n\\n@dataclass\\nclass Block(Node):\\n    body: list\\n\\n@dataclass\\nclass VarDecl(Node):\\n    type: str\\n    name: str\\n    value: Node\\n\\n@dataclass\\nclass Assign(Node):\\n    name: str\\n    value: Node\\n\\n@dataclass\\nclass If(Node):\\n    cond: Node\\n    then: Node\\n    otherwise: Node\\n\\n@dataclass\\nclass While(Node):\\n    cond: Node\\n    body: Node\\n\\n@dataclass\\nclass For(Node):\\n    init: Node\\n    cond: Node\\n    step: Node\\n    body: Node\\n\\n@dataclass\\nclass Break(Node):\\n    pass\\n\\n@dataclass\\nclass Continue(Node):\\n    pass\\n\\n@dataclass\\nclass Return(Node):\\n    value: Node\\n\\n@dataclass\\nclass Print(Node):\\n    args: list\\n\\n@dataclass\\nclass Read(Node):\\n    name: str\\n\\n@dataclass\\nclass ExprStmt(Node):\\n    expr: Node\\n\\n@dataclass\\nclass Binary(Node):\\n    op: str\\n    left: Node\\n    right: Node\\n\\n@dataclass\\nclass Unary(Node):\\n    op: str\\n    operand: Node\\n\\n@dataclass\\nclass Call(Node):\\n    name: str\\n    args: list\\n\\n@dataclass\\nclass Var(Node):\\n    name: str\\n\\n@dataclass\\nclass Literal(Node):\\n    type: str\\n    value: object\\n\\n@dataclass\\nclass Cast(Node):  # int -> float, inserted by the semantic analyser\\n    expr: Node\\n\\n\\ndef format_ast(node, label=\\\"\\\", depth=0):\\n    pad = \\\"  \\\" * depth + (f\\\"{label}: \\\" if label else \\\"\\\")\\n    if isinstance(node, list):\\n        if not node:\\n            return [pad + \\\"(empty)\\\"]\\n        out = [pad.rstrip()]\\n        for item in node:\\n            out += format_ast(item, \\\"\\\", depth + 1)\\n        return out\\n    simple, children = [], []\\n    for f in fields(node):\\n        value = getattr(node, f.name)\\n        if f.name == \\\"pos\\\" or value is None:\\n            continue\\n        if isinstance(value, (Node, list)):\\n            children.append((f.name, value))\\n        else:\\n            simple.append(repr(value) if f.name == \\\"value\\\" else str(value))\\n    out = [pad + type(node).__name__ + (f\\\" [{', '.join(simple)}]\\\" if simple else \\\"\\\")]\\n    for name, value in children:\\n        out += format_ast(value, name, depth + 1)\\n    return out\\n\\n\\n# ====================================================================\\n# Phase 2: Syntax analysis (recursive descent)\\n# ====================================================================\\n\\n\\nclass ParseError(Exception):\\n    pass\\n\\n\\n# Binary operators, lowest precedence first.\\nPRECEDENCE = [\\n    (\\\"||\\\",), (\\\"&&\\\",), (\\\"==\\\", \\\"!=\\\"), (\\\"<\\\", \\\">\\\", \\\"<=\\\", \\\">=\\\"), (\\\"+\\\", \\\"-\\\"), (\\\"*\\\", \\\"/\\\", \\\"%\\\"),\\n]\\n\\n\\nclass Parser:\\n    def __init__(self, tokens, diag):\\n        self.tokens = tokens\\n        self.i = 0\\n        self.diag = diag\\n\\n    # ---- helpers ----\\n    @property\\n    def cur(self):\\n        return self.tokens[self.i]\\n\\n    def at(self, *values):\\n        return self.cur.kind in (\\\"OP\\\", \\\"KEYWORD\\\") and self.cur.value in values\\n\\n    def advance(self):\\n        tok = self.cur\\n        if tok.kind != \\\"EOF\\\":\\n            self.i += 1\\n        return tok\\n\\n    def accept(self, value):\\n        return self.advance() if self.at(value) else None\\n\\n    def fail(self, expected):\\n        tok = self.cur\\n        found = tok.value if tok.kind != \\\"STRING\\\" else \\\"string\\\"\\n        self.diag.error(\\\"Syntax\\\", f\\\"expected {expected} but found '{found}'\\\", tok.pos)\\n        raise ParseError\\n\\n    def expect(self, value):\\n        return self.accept(value) or self.fail(f\\\"'{value}'\\\")\\n\\n    def expect_id(self):\\n        return self.advance() if self.cur.kind == \\\"ID\\\" else self.fail(\\\"an identifier\\\")\\n\\n    def synchronize(self):\\n        \\\"\\\"\\\"Panic mode: skip to a likely start of the next statement.\\\"\\\"\\\"\\n        while self.cur.kind != \\\"EOF\\\":\\n            if self.accept(\\\";\\\"):\\n                return\\n            if self.accept(\\\"{\\\"):  # skip a whole block, so its '}' is not a new error\\n                depth = 1\\n                while depth and self.cur.kind != \\\"EOF\\\":\\n                    depth += self.at(\\\"{\\\") - self.at(\\\"}\\\")\\n                    self.advance()\\n                return\\n            if self.at(\\\"}\\\", \\\"if\\\", \\\"while\\\", \\\"for\\\", \\\"return\\\", \\\"print\\\", \\\"read\\\",\\n                       \\\"break\\\", \\\"continue\\\", *TYPES, \\\"void\\\"):\\n                return\\n            self.advance()\\n\\n    # ---- statements ----\\n    def parse(self):\\n        pos, body = self.cur.pos, []\\n        while self.cur.kind != \\\"EOF\\\":\\n            self.recover_into(body, self.top_level)\\n        return Program(pos, body)\\n\\n    def recover_into(self, body, rule):\\n        start = self.i\\n        try:\\n            body.append(rule())\\n        except ParseError:\\n            self.synchronize()\\n            if self.i == start:  # stopped on the same bad token: always make progress\\n                self.advance()\\n\\n    def top_level(self):\\n        is_func = (self.at(\\\"void\\\") or\\n                   (self.at(*TYPES) and self.tokens[self.i + 1].kind == \\\"ID\\\"\\n                    and self.tokens[self.i + 2].value == \\\"(\\\"\\n                    and self.tokens[self.i + 2].kind == \\\"OP\\\"))\\n        return self.function() if is_func else self.statement()\\n\\n    def function(self):\\n        ftype = self.advance().value\\n        name = self.expect_id()\\n        params = []\\n        self.expect(\\\"(\\\")\\n        if not self.at(\\\")\\\"):\\n            while True:\\n                if not self.at(*TYPES):\\n                    self.fail(\\\"a parameter type\\\")\\n                ptype = self.advance()\\n                params.append(Param(ptype.pos, ptype.value, self.expect_id().value))\\n                if not self.accept(\\\",\\\"):\\n                    break\\n        self.expect(\\\")\\\")\\n        return Function(name.pos, ftype, name.value, params, self.block())\\n\\n    def block(self):\\n        pos, body = self.expect(\\\"{\\\").pos, []\\n        while not self.at(\\\"}\\\") and self.cur.kind != \\\"EOF\\\":\\n            self.recover_into(body, self.statement)\\n        self.expect(\\\"}\\\")\\n        return Block(pos, body)\\n\\n    def statement(self):\\n        tok = self.cur\\n        if self.at(\\\"{\\\"):\\n            return self.block()\\n        if self.at(*TYPES):\\n            node = self.declaration()\\n            self.expect(\\\";\\\")\\n            return node\\n        if self.accept(\\\"if\\\"):\\n            self.expect(\\\"(\\\")\\n            cond = self.expression()\\n            self.expect(\\\")\\\")\\n            then = self.statement()\\n            otherwise = self.statement() if self.accept(\\\"else\\\") else None\\n            return If(tok.pos, cond, then, otherwise)\\n        if self.accept(\\\"while\\\"):\\n            self.expect(\\\"(\\\")\\n            cond = self.expression()\\n            self.expect(\\\")\\\")\\n            return While(tok.pos, cond, self.statement())\\n        if self.accept(\\\"for\\\"):\\n            self.expect(\\\"(\\\")\\n            init = cond = step = None\\n            if not self.at(\\\";\\\"):\\n                init = self.declaration() if self.at(*TYPES) else self.assignment()\\n            self.expect(\\\";\\\")\\n            if not self.at(\\\";\\\"):\\n                cond = self.expression()\\n            self.expect(\\\";\\\")\\n            if not self.at(\\\")\\\"):\\n                step = self.assignment()\\n            self.expect(\\\")\\\")\\n            return For(tok.pos, init, cond, step, self.statement())\\n        if self.accept(\\\"break\\\"):\\n            node = Break(tok.pos)\\n        elif self.accept(\\\"continue\\\"):\\n            node = Continue(tok.pos)\\n        elif self.accept(\\\"return\\\"):\\n            node = Return(tok.pos, None if self.at(\\\";\\\") else self.expression())\\n        elif self.accept(\\\"print\\\"):\\n            self.expect(\\\"(\\\")\\n            node = Print(tok.pos, self.arguments())\\n        elif self.accept(\\\"read\\\"):\\n            self.expect(\\\"(\\\")\\n            name = self.expect_id()\\n            self.expect(\\\")\\\")\\n            node = Read(name.pos, name.value)\\n        elif tok.kind == \\\"ID\\\":\\n            nxt = self.tokens[self.i + 1]\\n            if nxt.kind == \\\"OP\\\" and nxt.value == \\\"(\\\":\\n                node = ExprStmt(tok.pos, self.expression())\\n            else:\\n                node = self.assignment()\\n        else:\\n            self.fail(\\\"a statement\\\")\\n        self.expect(\\\";\\\")\\n        return node\\n\\n    def declaration(self):\\n        vtype = self.advance().value\\n        name = self.expect_id()\\n        value = self.expression() if self.accept(\\\"=\\\") else None\\n        return VarDecl(name.pos, vtype, name.value, value)\\n\\n    def assignment(self):\\n        name = self.expect_id()\\n        op = self.cur\\n        if self.accept(\\\"=\\\"):\\n            return Assign(name.pos, name.value, self.expression())\\n        # x += e, x++ and friends are rewritten to x = x + e\\n        target = Var(name.pos, name.value)\\n        if self.at(\\\"+=\\\", \\\"-=\\\", \\\"*=\\\", \\\"/=\\\", \\\"%=\\\"):\\n            self.advance()\\n            value = Binary(op.pos, op.value[0], target, self.expression())\\n        elif self.at(\\\"++\\\", \\\"--\\\"):\\n            self.advance()\\n            value = Binary(op.pos, op.value[0], target, Literal(op.pos, \\\"int\\\", 1))\\n        else:\\n            self.fail(\\\"an assignment operator\\\")\\n        return Assign(name.pos, name.value, value)\\n\\n    def arguments(self):\\n        args = []\\n        if not self.at(\\\")\\\"):\\n            args.append(self.expression())\\n            while self.accept(\\\",\\\"):\\n                args.append(self.expression())\\n        self.expect(\\\")\\\")\\n        return args\\n\\n    # ---- expressions ----\\n    def expression(self, level=0):\\n        if level == len(PRECEDENCE):\\n            return self.unary()\\n        left = self.expression(level + 1)\\n        while self.at(*PRECEDENCE[level]):\\n            op = self.advance()\\n            left = Binary(op.pos, op.value, left, self.expression(level + 1))\\n        return left\\n\\n    def unary(self):\\n        if self.at(\\\"-\\\", \\\"!\\\"):\\n            op = self.advance()\\n            return Unary(op.pos, op.value, self.unary())\\n        return self.primary()\\n\\n    def primary(self):\\n        tok = self.cur\\n        if tok.kind in (\\\"INT\\\", \\\"FLOAT\\\", \\\"STRING\\\"):\\n            self.advance()\\n            return Literal(tok.pos, tok.kind.lower(), tok.value)\\n        if self.at(\\\"true\\\", \\\"false\\\"):\\n            return Literal(tok.pos, \\\"bool\\\", self.advance().value == \\\"true\\\")\\n        if tok.kind == \\\"ID\\\":\\n            self.advance()\\n            if self.accept(\\\"(\\\"):\\n                return Call(tok.pos, tok.value, self.arguments())\\n            return Var(tok.pos, tok.value)\\n        if self.accept(\\\"(\\\"):\\n            node = self.expression()\\n            self.expect(\\\")\\\")\\n            return node\\n        self.fail(\\\"an expression\\\")\\n\\n\\n# ====================================================================\\n# Phase 3: Semantic analysis (scopes and types)\\n# ====================================================================\\n\\n\\n@dataclass\\nclass Symbol:\\n    name: str\\n    type: str\\n    scope: str\\n    pos: tuple\\n    unique: str          # name used in three-address code\\n    is_global: bool\\n    used: bool = False\\n\\n\\nERROR = \\\"<error>\\\"  # type of a bad expression; suppresses follow-up errors\\n\\n\\nclass SemanticAnalyzer:\\n    def __init__(self, diag):\\n        self.diag = diag\\n        self.functions = {}\\n        self.symbols = []        # every variable, for the symbol table listing\\n        self.scopes = []\\n        self.current = None      # function being analysed\\n        self.loop_depth = 0\\n\\n    def error(self, message, pos):\\n        self.diag.error(\\\"Semantic\\\", message, pos)\\n\\n    def analyze(self, program):\\n        # Register functions first so they can be called before their definition.\\n        for node in program.body:\\n            if isinstance(node, Function):\\n                if node.name in self.functions:\\n                    self.error(f\\\"function '{node.name}' is already defined\\\", node.pos)\\n                else:\\n                    self.functions[node.name] = node\\n        self.scopes = [{}]\\n        for node in program.body:\\n            self.visit(node)\\n        for sym in self.symbols:\\n            if not sym.used:\\n                self.diag.warn(f\\\"variable '{sym.name}' is never used\\\", sym.pos)\\n\\n    # ---- symbols ----\\n    def declare(self, name, vtype, pos):\\n        if name in self.scopes[-1]:\\n            self.error(f\\\"variable '{name}' is already declared in this scope\\\", pos)\\n        is_global = len(self.scopes) == 1\\n        scope = \\\"global\\\" if is_global else (\\n            f\\\"{self.current.name if self.current else 'main'}, level {len(self.scopes) - 1}\\\")\\n        unique = name if is_global else f\\\"{name}.{len(self.symbols)}\\\"\\n        sym = Symbol(name, vtype, scope, pos, unique, is_global)\\n        self.scopes[-1][name] = sym\\n        self.symbols.append(sym)\\n        return sym\\n\\n    def lookup(self, name, pos):\\n        for scope in reversed(self.scopes):\\n            if name in scope:\\n                return scope[name]\\n        self.error(f\\\"variable '{name}' is not declared\\\", pos)\\n        return None\\n\\n    def coerce(self, expr, target, what):\\n        \\\"\\\"\\\"Check that expr fits target; insert an int -> float cast if needed.\\\"\\\"\\\"\\n        actual = self.visit(expr)\\n        if ERROR in (actual, target) or actual == target:\\n            return expr\\n        if (actual, target) == (\\\"int\\\", \\\"float\\\"):\\n            return self.cast(expr)\\n        self.error(f\\\"{what} must be {target}, not {actual}\\\", expr.pos)\\n        return expr\\n\\n    @staticmethod\\n    def cast(expr):\\n        node = Cast(expr.pos, expr)\\n        node.etype = \\\"float\\\"\\n        return node\\n\\n    # ---- statements ----\\n    def visit(self, node):\\n        result = getattr(self, \\\"visit_\\\" + type(node).__name__)(node)\\n        node.etype = result\\n        return result\\n\\n    def scoped(self, node):\\n        self.scopes.append({})\\n        self.visit(node)\\n        self.scopes.pop()\\n\\n    def visit_Function(self, node):\\n        self.current = node\\n        self.scopes.append({})\\n        node.symbols = []\\n        for p in node.params:\\n            sym = self.declare(p.name, p.type, p.pos)\\n            sym.used = True\\n            node.symbols.append(sym)\\n        for stmt in node.body.body:  # same scope as the parameters\\n            self.visit(stmt)\\n        self.scopes.pop()\\n        self.current = None\\n        if node.type != \\\"void\\\" and not self.always_returns(node.body):\\n            self.error(f\\\"function '{node.name}' does not return a value on every path\\\", node.pos)\\n\\n    def always_returns(self, node):\\n        if isinstance(node, Return):\\n            return True\\n        if isinstance(node, Block):\\n            return any(self.always_returns(s) for s in node.body)\\n        if isinstance(node, If):\\n            return (node.otherwise is not None and self.always_returns(node.then)\\n                    and self.always_returns(node.otherwise))\\n        return False\\n\\n    def visit_Block(self, node):\\n        self.scopes.append({})\\n        for stmt in node.body:\\n            self.visit(stmt)\\n        self.scopes.pop()\\n\\n    def visit_VarDecl(self, node):\\n        if node.value is not None:  # checked first: 'int x = x;' is an error\\n            node.value = self.coerce(node.value, node.type, f\\\"value of '{node.name}'\\\")\\n        node.sym = self.declare(node.name, node.type, node.pos)\\n\\n    def visit_Assign(self, node):\\n        node.sym = self.lookup(node.name, node.pos)\\n        target = node.sym.type if node.sym else ERROR\\n        node.value = self.coerce(node.value, target, f\\\"value of '{node.name}'\\\")\\n\\n    def visit_Read(self, node):\\n        node.sym = self.lookup(node.name, node.pos)\\n\\n    def visit_If(self, node):\\n        node.cond = self.coerce(node.cond, \\\"bool\\\", \\\"'if' condition\\\")\\n        self.scoped(node.then)\\n        if node.otherwise:\\n            self.scoped(node.otherwise)\\n\\n    def visit_While(self, node):\\n        node.cond = self.coerce(node.cond, \\\"bool\\\", \\\"'while' condition\\\")\\n        self.loop_body(node.body)\\n\\n    def visit_For(self, node):\\n        self.scopes.append({})\\n        if node.init:\\n            self.visit(node.init)\\n        if node.cond:\\n            node.cond = self.coerce(node.cond, \\\"bool\\\", \\\"'for' condition\\\")\\n        if node.step:\\n            self.visit(node.step)\\n        self.loop_body(node.body)\\n        self.scopes.pop()\\n\\n    def loop_body(self, body):\\n        self.loop_depth += 1\\n        self.scoped(body)\\n        self.loop_depth -= 1\\n\\n    def visit_Break(self, node):\\n        if not self.loop_depth:\\n            self.error(\\\"'break' is outside a loop\\\", node.pos)\\n\\n    def visit_Continue(self, node):\\n        if not self.loop_depth:\\n            self.error(\\\"'continue' is outside a loop\\\", node.pos)\\n\\n    def visit_Return(self, node):\\n        if self.current is None:\\n            self.error(\\\"'return' is outside a function\\\", node.pos)\\n            if node.value:\\n                self.visit(node.value)\\n        elif self.current.type == \\\"void\\\":\\n            if node.value:\\n                self.error(f\\\"void function '{self.current.name}' cannot return a value\\\", node.pos)\\n                self.visit(node.value)\\n        elif node.value is None:\\n            self.error(f\\\"function '{self.current.name}' must return {self.current.type}\\\", node.pos)\\n        else:\\n            node.value = self.coerce(node.value, self.current.type, \\\"return value\\\")\\n\\n    def visit_Print(self, node):\\n        for arg in node.args:\\n            if self.visit(arg) == \\\"void\\\":\\n                self.error(\\\"cannot print a void value\\\", arg.pos)\\n\\n    def visit_ExprStmt(self, node):\\n        self.visit(node.expr)\\n\\n    # ---- expressions (each returns its type) ----\\n    def visit_Literal(self, node):\\n        return node.type\\n\\n    def visit_Var(self, node):\\n        node.sym = self.lookup(node.name, node.pos)\\n        if node.sym is None:\\n            return ERROR\\n        node.sym.used = True\\n        return node.sym.type\\n\\n    def visit_Call(self, node):\\n        func = self.functions.get(node.name)\\n        if func is None:\\n            self.error(f\\\"function '{node.name}' is not defined\\\", node.pos)\\n            for arg in node.args:\\n                self.visit(arg)\\n            return ERROR\\n        if len(node.args) != len(func.params):\\n            self.error(f\\\"function '{node.name}' expects {len(func.params)} argument(s), \\\"\\n                       f\\\"got {len(node.args)}\\\", node.pos)\\n            for arg in node.args:\\n                self.visit(arg)\\n            return func.type\\n        node.args = [self.coerce(a, p.type, f\\\"argument '{p.name}' of '{node.name}'\\\")\\n                     for a, p in zip(node.args, func.params)]\\n        return func.type\\n\\n    def visit_Unary(self, node):\\n        t = self.visit(node.operand)\\n        if t == ERROR:\\n            return \\\"bool\\\" if node.op == \\\"!\\\" else ERROR\\n        if node.op == \\\"!\\\" and t == \\\"bool\\\":\\n            return \\\"bool\\\"\\n        if node.op == \\\"-\\\" and t in (\\\"int\\\", \\\"float\\\"):\\n            return t\\n        self.error(f\\\"operator '{node.op}' cannot be used on {t}\\\", node.pos)\\n        return ERROR\\n\\n    def visit_Binary(self, node):\\n        left, right, op = self.visit(node.left), self.visit(node.right), node.op\\n        is_bool_result = op in (\\\"==\\\", \\\"!=\\\", \\\"<\\\", \\\">\\\", \\\"<=\\\", \\\">=\\\", \\\"&&\\\", \\\"||\\\")\\n        if ERROR in (left, right):\\n            return \\\"bool\\\" if is_bool_result else ERROR\\n        both = {left, right}\\n        operand = left if left == right else (\\\"float\\\" if both == {\\\"int\\\", \\\"float\\\"} else None)\\n        allowed = {\\n            \\\"&&\\\": {\\\"bool\\\"}, \\\"||\\\": {\\\"bool\\\"}, \\\"%\\\": {\\\"int\\\"},\\n            \\\"+\\\": {\\\"int\\\", \\\"float\\\", \\\"string\\\"},\\n            \\\"-\\\": {\\\"int\\\", \\\"float\\\"}, \\\"*\\\": {\\\"int\\\", \\\"float\\\"}, \\\"/\\\": {\\\"int\\\", \\\"float\\\"},\\n            \\\"==\\\": TYPES, \\\"!=\\\": TYPES,\\n        }.get(op, {\\\"int\\\", \\\"float\\\", \\\"string\\\"})\\n        if operand not in allowed:\\n            self.error(f\\\"operator '{op}' cannot be used on {left} and {right}\\\", node.pos)\\n            return \\\"bool\\\" if is_bool_result else ERROR\\n        if operand == \\\"float\\\":\\n            if left == \\\"int\\\":\\n                node.left = self.cast(node.left)\\n            if right == \\\"int\\\":\\n                node.right = self.cast(node.right)\\n        return \\\"bool\\\" if is_bool_result else operand\\n\\n\\n# ====================================================================\\n# Phase 4: Intermediate code (three-address code)\\n# ====================================================================\\n\\n\\n@dataclass(frozen=True)\\nclass Const:\\n    type: str\\n    value: object\\n\\n    def __str__(self):\\n        return format_const(self)\\n\\n\\n@dataclass(frozen=True)\\nclass Name:\\n    text: str\\n    is_global: bool = False\\n    is_temp: bool = False\\n\\n    def __str__(self):\\n        return self.text\\n\\n\\n@dataclass\\nclass Instr:\\n    \\\"\\\"\\\"res = a op b.  Jumps and calls keep their target in 'label'.\\\"\\\"\\\"\\n    op: str\\n    res: Name = None\\n    a: object = None\\n    b: object = None\\n    label: str = None\\n\\n    def __str__(self):\\n        op, res, a, b = self.op, self.res, self.a, self.b\\n        if op == \\\"label\\\":\\n            return f\\\"{self.label}:\\\"\\n        if op == \\\"goto\\\":\\n            return f\\\"goto {self.label}\\\"\\n        if op in (\\\"iffalse\\\", \\\"iftrue\\\"):\\n            return f\\\"{op} {a} goto {self.label}\\\"\\n        if op == \\\"call\\\":\\n            return (f\\\"{res} = \\\" if res else \\\"\\\") + f\\\"call {self.label}, {b}\\\"\\n        if op == \\\"read\\\":\\n            return f\\\"{res} = read {b}\\\"\\n        if op == \\\"copy\\\":\\n            return f\\\"{res} = {a}\\\"\\n        if op in (\\\"neg\\\", \\\"not\\\", \\\"itof\\\"):\\n            return f\\\"{res} = {op} {a}\\\"\\n        if op in BINARY_OPS:\\n            return f\\\"{res} = {a} {op} {b}\\\"\\n        return op + (f\\\" {a}\\\" if a is not None else \\\"\\\")  # param, print, println, return\\n\\n\\nDEFAULTS = {\\\"int\\\": 0, \\\"float\\\": 0.0, \\\"bool\\\": False, \\\"string\\\": \\\"\\\"}\\nMAIN = \\\"<main>\\\"\\n\\n\\nclass TacGenerator:\\n    def __init__(self):\\n        self.code = []\\n        self.temps = 0\\n        self.labels = 0\\n        self.loops = []  # (continue label, break label)\\n\\n    def generate(self, program):\\n        \\\"\\\"\\\"Return {function name: [Instr]}; top-level statements go in <main>.\\\"\\\"\\\"\\n        units = {MAIN: self.code}\\n        for node in program.body:\\n            if not isinstance(node, Function):\\n                self.gen(node)\\n        self.emit(\\\"return\\\")\\n        for node in program.body:\\n            if isinstance(node, Function):\\n                self.code = units[node.name] = []\\n                self.gen_block(node.body)\\n                self.emit(\\\"return\\\")  # reached only by void functions\\n        return units\\n\\n    def emit(self, op, **kw):\\n        self.code.append(Instr(op, **kw))\\n\\n    def temp(self):\\n        self.temps += 1\\n        return Name(f\\\"t{self.temps}\\\", is_temp=True)\\n\\n    def label(self):\\n        self.labels += 1\\n        return f\\\"L{self.labels}\\\"\\n\\n    def place(self, label):\\n        self.emit(\\\"label\\\", label=label)\\n\\n    @staticmethod\\n    def name(sym):\\n        return Name(sym.unique, is_global=sym.is_global)\\n\\n    def gen(self, node):\\n        return getattr(self, \\\"gen_\\\" + type(node).__name__)(node)\\n\\n    # ---- statements ----\\n    def gen_block(self, node):\\n        for stmt in node.body:\\n            self.gen(stmt)\\n\\n    gen_Block = gen_block\\n\\n    def gen_VarDecl(self, node):\\n        value = self.gen(node.value) if node.value else Const(node.type, DEFAULTS[node.type])\\n        self.emit(\\\"copy\\\", res=self.name(node.sym), a=value)\\n\\n    def gen_Assign(self, node):\\n        value = self.gen(node.value)\\n        self.emit(\\\"copy\\\", res=self.name(node.sym), a=value)\\n\\n    def gen_Read(self, node):\\n        self.emit(\\\"read\\\", res=self.name(node.sym), b=node.sym.type)\\n\\n    def gen_If(self, node):\\n        end = self.label()\\n        other = self.label() if node.otherwise else end\\n        self.emit(\\\"iffalse\\\", a=self.gen(node.cond), label=other)\\n        self.gen(node.then)\\n        if node.otherwise:\\n            self.emit(\\\"goto\\\", label=end)\\n            self.place(other)\\n            self.gen(node.otherwise)\\n        self.place(end)\\n\\n    def gen_While(self, node):\\n        self.gen_loop(node.cond, None, node.body)\\n\\n    def gen_For(self, node):\\n        if node.init:\\n            self.gen(node.init)\\n        self.gen_loop(node.cond, node.step, node.body)\\n\\n    def gen_loop(self, cond, step, body):\\n        start, end = self.label(), self.label()\\n        cont = self.label() if step else start\\n        self.place(start)\\n        if cond:\\n            self.emit(\\\"iffalse\\\", a=self.gen(cond), label=end)\\n        self.loops.append((cont, end))\\n        self.gen(body)\\n        self.loops.pop()\\n        if step:\\n            self.place(cont)\\n            self.gen(step)\\n        self.emit(\\\"goto\\\", label=start)\\n        self.place(end)\\n\\n    def gen_Break(self, node):\\n        self.emit(\\\"goto\\\", label=self.loops[-1][1])\\n\\n    def gen_Continue(self, node):\\n        self.emit(\\\"goto\\\", label=self.loops[-1][0])\\n\\n    def gen_Return(self, node):\\n        self.emit(\\\"return\\\", a=self.gen(node.value) if node.value else None)\\n\\n    def gen_Print(self, node):\\n        for value in self.gen_operands(node.args):\\n            self.emit(\\\"print\\\", a=value)\\n        self.emit(\\\"println\\\")\\n\\n    def gen_ExprStmt(self, node):\\n        self.gen(node.expr)\\n\\n    # ---- expressions (each returns its operand) ----\\n    def gen_operands(self, exprs):\\n        \\\"\\\"\\\"Evaluate left to right. A global is copied to a temp when a later\\n        operand contains a call, because that call could change the global.\\\"\\\"\\\"\\n        out = []\\n        for i, expr in enumerate(exprs):\\n            value = self.gen(expr)\\n            if (isinstance(value, Name) and value.is_global\\n                    and any(contains_call(e) for e in exprs[i + 1:])):\\n                saved = self.temp()\\n                self.emit(\\\"copy\\\", res=saved, a=value)\\n                value = saved\\n            out.append(value)\\n        return out\\n\\n    def gen_Literal(self, node):\\n        return Const(node.type, node.value)\\n\\n    def gen_Var(self, node):\\n        return self.name(node.sym)\\n\\n    def gen_Cast(self, node):\\n        value, res = self.gen(node.expr), self.temp()\\n        self.emit(\\\"itof\\\", res=res, a=value)\\n        return res\\n\\n    def gen_Unary(self, node):\\n        value, res = self.gen(node.operand), self.temp()\\n        self.emit(\\\"neg\\\" if node.op == \\\"-\\\" else \\\"not\\\", res=res, a=value)\\n        return res\\n\\n    def gen_Binary(self, node):\\n        if node.op in (\\\"&&\\\", \\\"||\\\"):  # short-circuit: skip the right side if possible\\n            res, end = self.temp(), self.label()\\n            self.emit(\\\"copy\\\", res=res, a=self.gen(node.left))\\n            self.emit(\\\"iffalse\\\" if node.op == \\\"&&\\\" else \\\"iftrue\\\", a=res, label=end)\\n            self.emit(\\\"copy\\\", res=res, a=self.gen(node.right))\\n            self.place(end)\\n            return res\\n        a, b = self.gen_operands([node.left, node.right])\\n        res = self.temp()\\n        self.emit(node.op, res=res, a=a, b=b)\\n        return res\\n\\n    def gen_Call(self, node):\\n        for value in self.gen_operands(node.args):\\n            self.emit(\\\"param\\\", a=value)\\n        res = None if node.etype == \\\"void\\\" else self.temp()\\n        self.emit(\\\"call\\\", res=res, b=len(node.args), label=node.name)\\n        return res\\n\\n\\ndef contains_call(node):\\n    if isinstance(node, Call):\\n        return True\\n    children = [getattr(node, f.name) for f in fields(node)]\\n    return any(isinstance(c, Node) and contains_call(c) for c in children)\\n\\n\\n# ====================================================================\\n# Arithmetic shared by the optimizer and the VM, so both always agree\\n# ====================================================================\\n\\n\\ndef wrap(n):\\n    \\\"\\\"\\\"Limit an int to signed 64 bits, like real hardware.\\\"\\\"\\\"\\n    return (n + 2 ** 63) % 2 ** 64 - 2 ** 63\\n\\n\\ndef divide(a, b):\\n    if b == 0:\\n        raise MiniRuntimeError(\\\"division by zero\\\")\\n    if isinstance(a, float):\\n        return a / b\\n    q = abs(a) // abs(b)\\n    return q if (a < 0) == (b < 0) else -q  # truncate toward zero, as in C\\n\\n\\ndef modulo(a, b):\\n    if b == 0:\\n        raise MiniRuntimeError(\\\"modulo by zero\\\")\\n    return a - b * divide(a, b)\\n\\n\\nBINARY_OPS = {\\n    \\\"+\\\": operator.add, \\\"-\\\": operator.sub, \\\"*\\\": operator.mul, \\\"/\\\": divide, \\\"%\\\": modulo,\\n    \\\"==\\\": operator.eq, \\\"!=\\\": operator.ne, \\\"<\\\": operator.lt, \\\">\\\": operator.gt,\\n    \\\"<=\\\": operator.le, \\\">=\\\": operator.ge,\\n}\\nUNARY_OPS = {\\\"neg\\\": operator.neg, \\\"not\\\": operator.not_, \\\"itof\\\": float}\\n\\n\\ndef evaluate(op, *args):\\n    value = (UNARY_OPS if len(args) == 1 else BINARY_OPS)[op](*args)\\n    return wrap(value) if type(value) is int else value\\n\\n\\ndef to_text(value):\\n    if isinstance(value, bool):\\n        return \\\"true\\\" if value else \\\"false\\\"\\n    return str(value)\\n\\n\\ndef format_const(c):\\n    if c.type == \\\"string\\\":\\n        text = c.value.replace(\\\"\\\\\\\\\\\", \\\"\\\\\\\\\\\\\\\\\\\").replace('\\\"', '\\\\\\\\\\\"')\\n        return '\\\"' + text.replace(\\\"\\\\n\\\", \\\"\\\\\\\\n\\\").replace(\\\"\\\\t\\\", \\\"\\\\\\\\t\\\") + '\\\"'\\n    return to_text(c.value)\\n\\n\\n# ====================================================================\\n# Phase 5: Optimization\\n# ====================================================================\\n\\nTYPE_OF = {bool: \\\"bool\\\", int: \\\"int\\\", float: \\\"float\\\", str: \\\"string\\\"}\\n\\n\\ndef optimize(code):\\n    \\\"\\\"\\\"Repeat all passes until the code stops changing.\\\"\\\"\\\"\\n    while True:\\n        before = [str(i) for i in code]\\n        code = remove_dead_code(propagate_and_fold(code))\\n        if [str(i) for i in code] == before:\\n            return code\\n\\n\\ndef propagate_and_fold(code):\\n    \\\"\\\"\\\"Constant/copy propagation, constant folding and algebraic\\n    simplification. 'known' is valid inside one basic block only.\\\"\\\"\\\"\\n    known, out = {}, []\\n\\n    def forget(name):\\n        for key in [k for k, v in known.items() if k == name or v == name]:\\n            del known[key]\\n\\n    for old in code:\\n        ins = Instr(old.op, old.res, known.get(old.a, old.a) if old.a is not None else None,\\n                    known.get(old.b, old.b) if isinstance(old.b, Name) else old.b, old.label)\\n        if ins.op == \\\"label\\\":\\n            known.clear()\\n        elif ins.op in (\\\"iffalse\\\", \\\"iftrue\\\") and isinstance(ins.a, Const):\\n            if ins.a.value != (ins.op == \\\"iftrue\\\"):\\n                continue  # the jump is never taken\\n            ins = Instr(\\\"goto\\\", label=ins.label)\\n        elif ins.op in BINARY_OPS or ins.op in UNARY_OPS:\\n            ins = simplify(ins)\\n        elif ins.op == \\\"call\\\":  # the function may change any global\\n            for key in [k for k, v in known.items()\\n                        if k.is_global or (isinstance(v, Name) and v.is_global)]:\\n                del known[key]\\n\\n        if ins.res:\\n            forget(ins.res)\\n            if ins.op == \\\"copy\\\" and ins.a != ins.res:\\n                known[ins.res] = ins.a\\n        out.append(ins)\\n    return out\\n\\n\\ndef simplify(ins):\\n    args = [x for x in (ins.a, ins.b) if x is not None]\\n    if all(isinstance(x, Const) for x in args):\\n        try:\\n            value = evaluate(ins.op, *(x.value for x in args))\\n        except MiniRuntimeError:\\n            return ins  # leave division by zero for run time\\n        return Instr(\\\"copy\\\", ins.res, Const(TYPE_OF[type(value)], value))\\n\\n    zero, one = Const(\\\"int\\\", 0), Const(\\\"int\\\", 1)  # ints only: floats have -0.0 and inf\\n    a, b, op = ins.a, ins.b, ins.op\\n    result = None\\n    if (op in \\\"+-\\\" and b == zero) or (op in \\\"*/\\\" and b == one):\\n        result = a\\n    elif (op == \\\"+\\\" and a == zero) or (op == \\\"*\\\" and a == one):\\n        result = b\\n    elif op == \\\"*\\\" and zero in (a, b):\\n        result = zero\\n    return ins if result is None else Instr(\\\"copy\\\", ins.res, result)\\n\\n\\ndef remove_dead_code(code):\\n    # 1. Unreachable code: everything between a jump/return and the next label.\\n    out, reachable = [], True\\n    for ins in code:\\n        if ins.op == \\\"label\\\":\\n            reachable = True\\n        if reachable:\\n            out.append(ins)\\n        if ins.op in (\\\"goto\\\", \\\"return\\\"):\\n            reachable = False\\n\\n    # 2. Jumps to the label that directly follows.\\n    code = []\\n    for i, ins in enumerate(out):\\n        if ins.op in (\\\"goto\\\", \\\"iffalse\\\", \\\"iftrue\\\"):\\n            j = i + 1\\n            while j < len(out) and out[j].op == \\\"label\\\" and out[j].label != ins.label:\\n                j += 1\\n            if j < len(out) and out[j].op == \\\"label\\\":\\n                continue\\n        code.append(ins)\\n\\n    # 3. Unused labels, self-copies, and results that nobody reads.\\n    targets = {i.label for i in code if i.op in (\\\"goto\\\", \\\"iffalse\\\", \\\"iftrue\\\")}\\n    read = {x for i in code for x in (i.a, i.b) if isinstance(x, Name)}\\n    result = []\\n    for ins in code:\\n        if ins.op == \\\"label\\\" and ins.label not in targets:\\n            continue\\n        if ins.op == \\\"copy\\\" and ins.a == ins.res:\\n            continue\\n        if ins.res and not ins.res.is_global and ins.res not in read:\\n            if ins.op == \\\"call\\\":\\n                ins = Instr(\\\"call\\\", None, None, ins.b, ins.label)\\n            elif ins.op != \\\"read\\\" and not may_fail(ins):\\n                continue\\n        result.append(ins)\\n    return result\\n\\n\\ndef may_fail(ins):\\n    return ins.op in \\\"/%\\\" and not (isinstance(ins.b, Const) and ins.b.value != 0)\\n\\n\\n# ====================================================================\\n# Phase 6: Code generation (stack-machine assembly)\\n# ====================================================================\\n\\nMNEMONICS = {\\n    \\\"+\\\": \\\"ADD\\\", \\\"-\\\": \\\"SUB\\\", \\\"*\\\": \\\"MUL\\\", \\\"/\\\": \\\"DIV\\\", \\\"%\\\": \\\"MOD\\\",\\n    \\\"==\\\": \\\"EQ\\\", \\\"!=\\\": \\\"NE\\\", \\\"<\\\": \\\"LT\\\", \\\">\\\": \\\"GT\\\", \\\"<=\\\": \\\"LE\\\", \\\">=\\\": \\\"GE\\\",\\n    \\\"neg\\\": \\\"NEG\\\", \\\"not\\\": \\\"NOT\\\", \\\"itof\\\": \\\"ITOF\\\",\\n}\\nOP_OF = {m: op for op, m in MNEMONICS.items()}\\n\\n\\n@dataclass\\nclass Unit:\\n    \\\"\\\"\\\"Machine code of one function. Each instruction is (opcode, arg, comment).\\\"\\\"\\\"\\n    name: str\\n    code: list\\n    size: int      # number of local slots\\n\\n\\ndef generate_code(tac_units, analyzer):\\n    global_slots = {}\\n    for sym in analyzer.symbols:\\n        if sym.is_global:\\n            global_slots[sym.unique] = len(global_slots)\\n    units = {}\\n    for name, tac in tac_units.items():\\n        params = [] if name == MAIN else analyzer.functions[name].symbols\\n        units[name] = generate_unit(name, tac, params, global_slots)\\n    initial = [DEFAULTS[s.type] for s in analyzer.symbols if s.is_global]\\n    return units, initial\\n\\n\\ndef generate_unit(name, tac, params, global_slots):\\n    slots = {sym.unique: i for i, sym in enumerate(params)}  # arguments come first\\n    code, labels = [], {}\\n\\n    def access(action, var):\\n        if var.is_global:\\n            code.append((f\\\"G{action}\\\", global_slots[var.text], var.text))\\n        else:\\n            code.append((action, slots.setdefault(var.text, len(slots)), var.text))\\n\\n    def push(x):\\n        if isinstance(x, Const):\\n            code.append((\\\"PUSH\\\", x, \\\"\\\"))\\n        else:\\n            access(\\\"LOAD\\\", x)\\n\\n    for ins in tac:\\n        op = ins.op\\n        if op == \\\"label\\\":\\n            labels[ins.label] = len(code)\\n            continue\\n        if op in MNEMONICS:\\n            push(ins.a)\\n            if ins.b is not None:\\n                push(ins.b)\\n            code.append((MNEMONICS[op], None, \\\"\\\"))\\n        elif op in (\\\"copy\\\", \\\"param\\\"):\\n            push(ins.a)\\n        elif op == \\\"print\\\":\\n            push(ins.a)\\n            code.append((\\\"PRINT\\\", None, \\\"\\\"))\\n        elif op == \\\"println\\\":\\n            code.append((\\\"PRINTLN\\\", None, \\\"\\\"))\\n        elif op == \\\"read\\\":\\n            code.append((\\\"READ\\\", ins.b, \\\"\\\"))\\n        elif op == \\\"goto\\\":\\n            code.append((\\\"JMP\\\", ins.label, \\\"\\\"))\\n        elif op in (\\\"iffalse\\\", \\\"iftrue\\\"):\\n            push(ins.a)\\n            code.append((\\\"JZ\\\" if op == \\\"iffalse\\\" else \\\"JNZ\\\", ins.label, \\\"\\\"))\\n        elif op == \\\"call\\\":\\n            code.append((\\\"CALL\\\", ins.label, f\\\"{ins.b} argument(s)\\\"))\\n        elif op == \\\"return\\\":\\n            if ins.a is not None:\\n                push(ins.a)\\n            if name == MAIN:\\n                code.append((\\\"HALT\\\", None, \\\"\\\"))\\n            else:\\n                code.append((\\\"RETV\\\" if ins.a is not None else \\\"RET\\\", None, \\\"\\\"))\\n        if ins.res:\\n            access(\\\"STORE\\\", ins.res)\\n\\n    # Replace label names by instruction addresses.\\n    code = [(o, labels[a], c or a) if o in (\\\"JMP\\\", \\\"JZ\\\", \\\"JNZ\\\") else (o, a, c)\\n            for o, a, c in code]\\n    return Unit(name, code, len(slots))\\n\\n\\ndef format_assembly(units):\\n    out = []\\n    for unit in units.values():\\n        out.append(f\\\"{unit.name}:    ; {unit.size} local slot(s)\\\")\\n        for i, (op, arg, comment) in enumerate(unit.code):\\n            text = f\\\"  {i:4}  {op:8}{'' if arg is None else arg}\\\"\\n            out.append(f\\\"{text:<32}; {comment}\\\" if comment else text)\\n        out.append(\\\"\\\")\\n    return out[:-1]\\n\\n\\n# ====================================================================\\n# Virtual machine: runs the generated assembly\\n# ====================================================================\\n\\nMAX_CALL_DEPTH = 10_000\\n\\n\\ndef read_value(vtype):\\n    sys.stdout.flush()\\n    line = sys.stdin.readline()\\n    if not line:\\n        raise MiniRuntimeError(\\\"no more input to read\\\")\\n    text = line.rstrip(\\\"\\\\r\\\\n\\\")\\n    if vtype == \\\"string\\\":\\n        return text\\n    text = text.strip()\\n    if vtype == \\\"int\\\" and re.fullmatch(r\\\"[+-]?\\\\d{1,19}\\\", text) and wrap(int(text)) == int(text):\\n        return int(text)\\n    if vtype == \\\"float\\\" and re.fullmatch(r\\\"[+-]?\\\\d+(\\\\.\\\\d+)?\\\", text):\\n        return float(text)\\n    if vtype == \\\"bool\\\" and text in (\\\"true\\\", \\\"false\\\"):\\n        return text == \\\"true\\\"\\n    raise MiniRuntimeError(f\\\"'{text}' is not a valid {vtype}\\\")\\n\\n\\ndef run(units, global_values, arg_counts):\\n    unit, pc = units[MAIN], 0\\n    code, local, stack, frames = unit.code, [None] * unit.size, [], []\\n    while True:\\n        op, arg, _ = code[pc]\\n        pc += 1\\n        if op == \\\"PUSH\\\":\\n            stack.append(arg.value)\\n        elif op == \\\"LOAD\\\":\\n            stack.append(local[arg])\\n        elif op == \\\"STORE\\\":\\n            local[arg] = stack.pop()\\n        elif op == \\\"GLOAD\\\":\\n            stack.append(global_values[arg])\\n        elif op == \\\"GSTORE\\\":\\n            global_values[arg] = stack.pop()\\n        elif op == \\\"JMP\\\":\\n            pc = arg\\n        elif op == \\\"JZ\\\":\\n            if not stack.pop():\\n                pc = arg\\n        elif op == \\\"JNZ\\\":\\n            if stack.pop():\\n                pc = arg\\n        elif op == \\\"CALL\\\":\\n            if len(frames) >= MAX_CALL_DEPTH:\\n                raise MiniRuntimeError(f\\\"stack overflow in function '{arg}'\\\")\\n            frames.append((code, pc, local))\\n            unit, n = units[arg], arg_counts[arg]\\n            args = stack[len(stack) - n:]\\n            del stack[len(stack) - n:]\\n            code, pc, local = unit.code, 0, args + [None] * (unit.size - n)\\n        elif op in (\\\"RET\\\", \\\"RETV\\\"):  # RETV leaves the result on the stack\\n            code, pc, local = frames.pop()\\n        elif op == \\\"PRINT\\\":\\n            sys.stdout.write(to_text(stack.pop()))\\n        elif op == \\\"PRINTLN\\\":\\n            sys.stdout.write(\\\"\\\\n\\\")\\n        elif op == \\\"READ\\\":\\n            stack.append(read_value(arg))\\n        elif op == \\\"HALT\\\":\\n            return\\n        elif op in (\\\"NEG\\\", \\\"NOT\\\", \\\"ITOF\\\"):\\n            stack.append(evaluate(OP_OF[op], stack.pop()))\\n        else:\\n            b, a = stack.pop(), stack.pop()\\n            stack.append(evaluate(OP_OF[op], a, b))\\n\\n\\n# ====================================================================\\n# Driver\\n# ====================================================================\\n\\n\\ndef compile_source(source, diag, show=lambda phase, lines: None, use_optimizer=True):\\n    \\\"\\\"\\\"Run every phase. Raises CompileError after the first phase with errors.\\\"\\\"\\\"\\n    def check():\\n        if diag.errors:\\n            raise CompileError\\n\\n    tokens = tokenize(source, diag)\\n    show(\\\"tokens\\\", (f\\\"{t.pos[0]:4}:{t.pos[1]:<4} {t.kind:8} {t.value!r}\\\" for t in tokens))\\n    check()\\n\\n    program = Parser(tokens, diag).parse()\\n    check()\\n    show(\\\"ast\\\", format_ast(program))\\n\\n    analyzer = SemanticAnalyzer(diag)\\n    analyzer.analyze(program)\\n    check()\\n    table = [f\\\"{'NAME':<14}{'KIND':<10}{'TYPE':<26}{'SCOPE':<20}LINE\\\"]\\n    for f in analyzer.functions.values():\\n        sig = f\\\"({', '.join(p.type for p in f.params)}) -> {f.type}\\\"\\n        table.append(f\\\"{f.name:<14}{'function':<10}{sig:<26}{'global':<20}{f.pos[0]}\\\")\\n    for s in analyzer.symbols:\\n        table.append(f\\\"{s.name:<14}{'variable':<10}{s.type:<26}{s.scope:<20}{s.pos[0]}\\\")\\n    show(\\\"symbols\\\", table)\\n\\n    tac = TacGenerator().generate(program)\\n    show(\\\"tac\\\", format_tac(tac))\\n    if use_optimizer:\\n        tac = {name: optimize(code) for name, code in tac.items()}\\n        show(\\\"opt\\\", format_tac(tac))\\n\\n    units, global_values = generate_code(tac, analyzer)\\n    show(\\\"asm\\\", format_assembly(units))\\n    arg_counts = {f.name: len(f.params) for f in analyzer.functions.values()}\\n    return units, global_values, arg_counts\\n\\n\\ndef format_tac(units):\\n    out = []\\n    for name, code in units.items():\\n        out.append(f\\\"{name}:\\\")\\n        out += [(\\\"  \\\" if i.op == \\\"label\\\" else \\\"      \\\") + str(i) for i in code]\\n        out.append(\\\"\\\")\\n    return out[:-1]\\n\\n\\nTITLES = {\\n    \\\"tokens\\\": \\\"PHASE 1: TOKENS\\\",\\n    \\\"ast\\\": \\\"PHASE 2: ABSTRACT SYNTAX TREE\\\",\\n    \\\"symbols\\\": \\\"PHASE 3: SYMBOL TABLE\\\",\\n    \\\"tac\\\": \\\"PHASE 4: THREE-ADDRESS CODE\\\",\\n    \\\"opt\\\": \\\"PHASE 5: OPTIMIZED CODE\\\",\\n    \\\"asm\\\": \\\"PHASE 6: STACK-MACHINE ASSEMBLY\\\",\\n}\\n\\n\\ndef main(argv=None):\\n    ap = argparse.ArgumentParser(description=\\\"MiniLang compiler\\\")\\n    ap.add_argument(\\\"file\\\", help=\\\"MiniLang source file (.mini)\\\")\\n    for flag, title in TITLES.items():\\n        ap.add_argument(f\\\"--{flag}\\\", action=\\\"store_true\\\", help=\\\"show \\\" + title.split(\\\": \\\")[1].lower())\\n    ap.add_argument(\\\"--all\\\", action=\\\"store_true\\\", help=\\\"show the output of every phase\\\")\\n    ap.add_argument(\\\"--no-opt\\\", action=\\\"store_true\\\", help=\\\"skip the optimizer\\\")\\n    ap.add_argument(\\\"--no-run\\\", action=\\\"store_true\\\", help=\\\"compile only\\\")\\n    args = ap.parse_args(argv)\\n\\n    for stream in (sys.stdout, sys.stderr):\\n        if hasattr(stream, \\\"reconfigure\\\"):\\n            stream.reconfigure(encoding=\\\"utf-8\\\")\\n    try:\\n        with open(args.file, encoding=\\\"utf-8-sig\\\") as f:\\n            source = f.read()\\n    except (OSError, UnicodeDecodeError) as e:\\n        print(f\\\"Cannot read {args.file}: {e}\\\", file=sys.stderr)\\n        return 2\\n\\n    shown = False\\n\\n    def show(phase, lines):\\n        nonlocal shown\\n        if args.all or getattr(args, phase):\\n            shown = True\\n            print(f\\\"===== {TITLES[phase]} =====\\\")\\n            print(\\\"\\\\n\\\".join(lines), end=\\\"\\\\n\\\\n\\\")\\n\\n    diag = Diagnostics(source)\\n    sys.setrecursionlimit(10_000)\\n    try:\\n        compiled = compile_source(source, diag, show, not args.no_opt)\\n    except CompileError:\\n        sys.stdout.flush()\\n        print(\\\"\\\\n\\\".join(diag.errors), file=sys.stderr)\\n        print(f\\\"\\\\nCompilation failed: {len(diag.errors)} error(s).\\\", file=sys.stderr)\\n        return 1\\n    except RecursionError:\\n        print(\\\"Compilation failed: the program is nested too deeply.\\\", file=sys.stderr)\\n        return 1\\n    sys.stdout.flush()\\n    for w in diag.warnings:\\n        print(w, file=sys.stderr)\\n\\n    if not args.no_run:\\n        if shown:\\n            print(\\\"===== PROGRAM OUTPUT =====\\\")\\n        try:\\n            run(*compiled)\\n        except MiniRuntimeError as e:\\n            sys.stdout.flush()\\n            print(f\\\"Runtime error: {e}\\\", file=sys.stderr)\\n            return 1\\n        except KeyboardInterrupt:\\n            return 130\\n    return 0\\n\\n\\nif __name__ == \\\"__main__\\\":\\n    sys.exit(main())\\n\");\npy.globals.set(\"post\", text => postMessage(text));\npy.runPython(\"import sys; sys.path.insert(0, '.')\");\npy.runPython(\"\\nimport io, json, sys, time\\nimport minilang\\n\\nclass Output(io.StringIO):\\n    \\\"\\\"\\\"Sends output to the page as it appears, so it survives a forced stop.\\\"\\\"\\\"\\n    sent, count = 0.0, 0\\n    def write(self, text):\\n        if self.tell() + len(text) > 200_000:\\n            raise minilang.MiniRuntimeError(\\\"too much output, program stopped\\\")\\n        super().write(text)\\n        self.count += 1\\n        if self.count < 200 or time.time() - self.sent > 0.2:\\n            self.sent = time.time()\\n            post(json.dumps({\\\"output\\\": self.getvalue()}))\\n\\ndef handle(text):\\n    request = json.loads(text)\\n    phases, diag, output = {}, minilang.Diagnostics(request[\\\"source\\\"]), Output()\\n    def done(errors=(), runtime_error=None):\\n        post(json.dumps({\\\"done\\\": True, \\\"errors\\\": list(errors), \\\"warnings\\\": diag.warnings,\\n                         \\\"output\\\": output.getvalue(), \\\"runtimeError\\\": runtime_error}))\\n    def show(phase, lines):\\n        phases[phase] = \\\"\\\\n\\\".join(lines)\\n    try:\\n        compiled = minilang.compile_source(request[\\\"source\\\"], diag, show, request[\\\"optimize\\\"])\\n    except minilang.CompileError:\\n        post(json.dumps({\\\"phases\\\": phases}))\\n        return done(diag.errors)\\n    except RecursionError:\\n        post(json.dumps({\\\"phases\\\": phases}))\\n        return done([\\\"The program is nested too deeply.\\\"])\\n    post(json.dumps({\\\"phases\\\": phases, \\\"warnings\\\": diag.warnings}))\\n    old = sys.stdin, sys.stdout\\n    sys.stdin, sys.stdout = io.StringIO(request[\\\"input\\\"]), output\\n    try:\\n        minilang.run(*compiled)\\n        error = None\\n    except minilang.MiniRuntimeError as e:\\n        error = str(e)\\n    except MemoryError:\\n        error = \\\"out of memory\\\"\\n    finally:\\n        sys.stdin, sys.stdout = old\\n    done(runtime_error=error)\\n\");\nconst handle = py.globals.get(\"handle\");\nonmessage = e => handle(e.data);\npostMessage('{\"ready\": true}');\n";
+const TIME_LIMIT = 5;   // seconds a MiniLang program may run
+const backend = {
+  worker: null, ready: null, onMessage: null,
+  start() {
+    // Blob workers are refused when the page is opened from disk; data: URLs are not.
+    const url = location.protocol === "file:"
+      ? "data:text/javascript;charset=utf-8," + encodeURIComponent(WORKER)
+      : URL.createObjectURL(new Blob([WORKER], { type: "text/javascript" }));
+    const worker = this.worker = new Worker(url, { type: "module" });
+    this.ready = new Promise((resolve, reject) => {
+      const fail = () => { this.stop(); reject(new Error(
+        "Could not load the compiler. Check your internet connection and press Run again.")); };
+      worker.onerror = fail;
+      worker.onmessage = e => {
+        const message = JSON.parse(e.data);
+        if (message.ready) resolve(); else this.onMessage?.(message);
+      };
+    });
+    this.ready.catch(() => {});
+  },
+  stop() { this.worker?.terminate(); this.worker = null; },
+  examples: async () => EXAMPLES,
+  async run(request) {
+    if (!this.worker) this.start();
+    $("status").textContent = "Loading the compiler";
+    await this.ready;
+    $("status").textContent = "Running";
+    return new Promise(resolve => {
+      const result = { phases: {}, errors: [], warnings: [], output: "", runtimeError: null };
+      const timer = setTimeout(() => {
+        result.runtimeError = `stopped after ${TIME_LIMIT} seconds. Check for a loop that never ends`;
+        this.stop(); this.start();   // the only way to interrupt a busy worker
+        resolve(result);
+      }, TIME_LIMIT * 1000);
+      this.worker.onerror = () => {
+        clearTimeout(timer); this.stop(); this.start();
+        result.runtimeError = "the program was stopped because it used too many resources";
+        resolve(result);
+      };
+      this.onMessage = message => {
+        Object.assign(result, message);
+        if (message.done) { clearTimeout(timer); resolve(result); }
+      };
+      this.worker.postMessage(JSON.stringify(request));
+    });
+  },
+};
+backend.start();   // load early, so the first run is quick
+
+/* ---- editor ---- */
+const escapeHtml = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+const SYNTAX = /(\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|("(?:\\.|[^"\\\n])*"?)|\b(\d+(?:\.\d+)?)\b|\b(int|float|bool|string|void|if|else|while|for|break|continue|return|print|read|true|false)\b/g;
+
+function paint() {
+  const text = source.value;
+  let html = "", last = 0;
+  for (const m of text.matchAll(SYNTAX)) {
+    const cls = m[1] ? "c" : m[2] ? "s" : m[3] ? "n" : "k";
+    html += escapeHtml(text.slice(last, m.index)) + `<span class="${cls}">${escapeHtml(m[0])}</span>`;
+    last = m.index + m[0].length;
+  }
+  $("paint").innerHTML = html + escapeHtml(text.slice(last)) + "\n";
+  $("gutter").innerHTML = text.split("\n")
+    .map((_, i) => badLines.has(i + 1) ? `<b>${i + 1}</b>` : i + 1).join("\n");
+  syncScroll();
+}
+function syncScroll() {
+  $("paint").scrollTop = $("gutter").scrollTop = source.scrollTop;
+  $("paint").scrollLeft = source.scrollLeft;
+}
+function showCursor() {
+  const before = source.value.slice(0, source.selectionStart).split("\n");
+  $("cursor").textContent = `Line ${before.length}, column ${before.at(-1).length + 1}`;
+}
+function goTo(line, col) {
+  const lines = source.value.split("\n");
+  const at = lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + col - 1;
+  source.focus();
+  source.setSelectionRange(at, at);
+  source.scrollTop = Math.max(0, (line - 5) * 22);
+  showCursor();
+}
+function edited() {
+  badLines.clear();
+  if (result) $("status").textContent = "Source changed since last run";
+  store.set("minilang-source", source.value);
+  paint(); showCursor();
+}
+function load(text) {
+  source.value = text.replace(/\r\n?/g, "\n");
+  source.setSelectionRange(0, 0);
+  result = null;
+  edited();
+  source.scrollTop = source.scrollLeft = 0;
+  $("status").textContent = "";
+  $("output").innerHTML = "<p>Press Run to compile and run the program.</p>";
+  showPhase(active);
+}
+
+let leaving = false;   // Escape lets the next Tab move focus instead of indenting
+source.addEventListener("keydown", e => {
+  if (e.key === "Escape") { leaving = true; return; }
+  if (e.key === "Tab" && !e.shiftKey && !leaving) {
+    e.preventDefault();
+    if (!document.execCommand("insertText", false, "    "))
+      source.setRangeText("    ", source.selectionStart, source.selectionEnd, "end");
+    edited();
+  }
+  leaving = false;
+});
+source.addEventListener("input", edited);
+source.addEventListener("scroll", syncScroll);
+for (const ev of ["keyup", "click"]) source.addEventListener(ev, showCursor);
+
+/* ---- phases ---- */
+for (const [id, label] of PHASES) {
+  const b = document.createElement("button");
+  b.id = "tab-" + id; b.textContent = label;
+  b.setAttribute("role", "tab");
+  b.setAttribute("aria-controls", "listing");
+  b.onclick = () => showPhase(id);
+  $("phases").append(b);
+}
+$("phases").addEventListener("keydown", e => {
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  if (!step) return;
+  const i = PHASES.findIndex(p => p[0] === active);
+  const next = PHASES[(i + step + PHASES.length) % PHASES.length][0];
+  showPhase(next); $("tab-" + next).focus();
+});
+
+const countInstructions = text => text.split("\n").filter(l => l.startsWith("      ")).length;
+
+function showPhase(id) {
+  active = id;
+  const failed = result?.errors.length ? FAILED_AT[result.errors[0].split(" ")[0]] : null;
+  for (const [p] of PHASES) {
+    const b = $("tab-" + p), on = p === id;
+    b.setAttribute("aria-selected", on);
+    b.tabIndex = on ? 0 : -1;
+    b.className = p === failed ? "bad" : result && !(p in result.phases) ? "off" : "";
+  }
+  const { phases = {} } = result ?? {};
+  let about = PHASES.find(p => p[0] === id)[2];
+  if (id === "opt" && phases.opt)
+    about += ` ${countInstructions(phases.tac)} instructions became ${countInstructions(phases.opt)}.`;
+  $("about").textContent = about;
+  const listing = $("listing");
+  listing.textContent = phases[id] ?? "";
+  listing.scrollTop = 0;
+  listing.dataset.empty =
+    !result ? "Run the program to see this phase." :
+    id === failed ? "This phase found errors. They are listed under Output." :
+    failed ? "Not reached, because an earlier phase found errors." :
+    id === "opt" ? "Tick Optimize and run again to see this phase." : "Nothing to show.";
+}
+
+/* ---- run ---- */
+function issue(text, warn) {
+  const at = text.match(/at line (\d+), column (\d+)/);
+  const el = document.createElement(at ? "button" : "div");
+  el.className = "issue" + (warn ? " warn" : "");
+  el.textContent = text;
+  if (at) el.onclick = () => goTo(+at[1], +at[2]);
+  return el;
+}
+
+async function run() {
+  if (busy) return;
+  busy = true;
+  $("run").disabled = true;
+  $("status").textContent = "Running";
+  const sent = source.value;
+  try {
+    result = await backend.run(
+      { source: sent, input: $("input").value, optimize: $("optimize").checked });
+    showResult(sent === source.value);
+  } catch (e) {
+    $("output").replaceChildren(issue(e.message));
+    $("status").textContent = "Not run";
+  }
+  busy = false;
+  $("run").disabled = false;
+}
+
+function showResult(current) {
+  const { errors, warnings, output, runtimeError } = result, box = $("output");
+  box.replaceChildren(...errors.map(e => issue(e)), ...warnings.map(w => issue(w, true)));
+  if (output) {
+    const pre = document.createElement("pre");
+    pre.textContent = output;
+    box.append(pre);
+  }
+  if (runtimeError) {
+    const hint = runtimeError.startsWith("no more input")
+      ? "\nType the missing values in the Input box, one per line, and run again." : "";
+    box.append(issue("Runtime error: " + runtimeError + hint));
+  }
+  if (!box.childNodes.length) box.innerHTML = "<p>The program ran and printed nothing.</p>";
+  box.scrollTop = 0;
+  $("status").textContent = errors.length ? `${errors.length} error${errors.length > 1 ? "s" : ""}`
+    : runtimeError ? "Stopped" : "Finished";
+  badLines = new Set(current ? errors.map(e => +e.match(/at line (\d+)/)?.[1]) : []);
+  paint();
+  showPhase(active);
+}
+
+$("run").onclick = run;
+document.addEventListener("keydown", e => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); }
+});
+
+/* ---- files and examples ---- */
+const mayReplace = () => !source.value.trim() || Object.values(examples).includes(source.value)
+  || confirm("Replace the code in the editor?");
+let examples = {};
+$("open").onclick = () => $("file").click();
+$("file").onchange = async e => {
+  const file = e.target.files[0];
+  if (file && mayReplace()) load(await file.text());
+  e.target.value = "";
+};
+$("save").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([source.value], { type: "text/plain" }));
+  a.download = "program.mini";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$("examples").onchange = e => {
+  const name = e.target.value;
+  if (name && mayReplace()) {
+    load(examples[name]);
+    if (name === "input" && !$("input").value) $("input").value = "77";
+  }
+  e.target.value = "";
+};
+
+(async () => {
+  try {
+    const raw = await backend.examples();
+    for (const [name, text] of Object.entries(raw)) {
+      examples[name] = text.replace(/\r\n?/g, "\n");
+      const label = name.replace(/_/g, " ");
+      $("examples").add(new Option(label[0].toUpperCase() + label.slice(1), name));
+    }
+  } catch {}
+  load(store.get("minilang-source") || examples.demo || "");
+})();
+</script>
+</body>
+</html>
