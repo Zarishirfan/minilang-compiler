@@ -1,0 +1,5 @@
+// The parser recovers after each error and keeps going.
+int a = 5
+int b = ;
+if (a > 3 { print(a); }
+print(a + b);

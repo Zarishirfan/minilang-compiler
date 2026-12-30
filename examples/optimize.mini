@@ -1,0 +1,7 @@
+// Run with --tac --opt to compare the code before and after optimization.
+int x = 2 + 3 * 4;      // constant folding
+int y = x * 1 + 0;      // algebraic simplification
+if (false) {            // dead code elimination
+    print("never printed");
+}
+print(x + y);           // constant propagation

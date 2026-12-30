@@ -1,0 +1,10 @@
+// Reads marks from the keyboard and prints a grade.
+int marks;
+print("Enter marks (0-100): ");
+read(marks);
+
+if (marks < 0 || marks > 100) print("Invalid marks");
+else if (marks >= 85) print("Grade A");
+else if (marks >= 70) print("Grade B");
+else if (marks >= 50) print("Grade C");
+else print("Fail");

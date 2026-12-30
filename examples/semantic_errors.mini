@@ -1,0 +1,9 @@
+// Every statement here has a semantic error; all are reported together.
+int x = "hello";
+int x = 5;
+y = 10;
+if (x) print("x");
+print(add(1, 2));
+break;
+print(true + 1);
+int f(int a) { if (a > 0) return a; }
